@@ -5,8 +5,8 @@
 An all-in-one, stateful conversational AI assistant built with **LangGraph**, **Streamlit**, **Groq**, and **SQLite** checkpointing. Squirrel AI Studio supports multi-thread conversations, document-based PDF RAG, web and YouTube research tools, live stock quotes, arithmetic calculations, and AI image generation.
 
 ## 📸 Preview
-![Home Screen](assets/home.png)
-![Available Tools](assets/tools.png)
+![Home Screen](assets/Home.png)
+![Available Tools](assets/Tools.png)
 
 🔗 **Live Demo:** [https://squirrel-chatbot-34c2dywc8g6qumpqqygnap.streamlit.app/](https://squirrel-chatbot-34c2dywc8g6qumpqqygnap.streamlit.app/)
 
