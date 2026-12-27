@@ -1,0 +1,18 @@
+# Secrets
+.env
+.streamlit/secrets.toml
+
+# Local Databases & Caches
+*.db
+*.db-shm
+*.db-wal
+chatbot.db*
+faiss_cache/
+generated_images/
+
+# Python
+__pycache__/
+*.py[cod]
+myenv/
+venv/
+.venv/
