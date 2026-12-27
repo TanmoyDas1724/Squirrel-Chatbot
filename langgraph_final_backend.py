@@ -12,6 +12,7 @@ from typing import Annotated, Any, Dict, Optional, TypedDict
 import requests
 import torch
 from dotenv import load_dotenv
+from huggingface_hub import InferenceClient
 from langchain_community.document_loaders import PyMuPDFLoader
 from langchain_community.embeddings import HuggingFaceEmbeddings
 from langchain_community.tools import DuckDuckGoSearchRun, WikipediaQueryRun
@@ -27,7 +28,26 @@ from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode, tools_condition
 from youtube_transcript_api import YouTubeTranscriptApi
 
+# -------------------
+# 0. Environment & Secrets
+# -------------------
 load_dotenv()
+
+try:
+    import streamlit as st
+
+    for key in [
+        "GROQ_API_KEY",
+        "LANGSMITH_TRACING",
+        "LANGSMITH_ENDPOINT",
+        "LANGSMITH_API_KEY",
+        "LANGSMITH_PROJECT",
+        "HF_API_KEY",
+    ]:
+        if key not in os.environ and key in st.secrets:
+            os.environ[key] = str(st.secrets[key])
+except Exception:
+    pass
 
 # Ensure folders exist
 os.makedirs("generated_images", exist_ok=True)
@@ -223,24 +243,50 @@ def get_stock_price(symbol: str) -> dict:
 @tool
 def generate_image(prompt: str) -> str:
     """
-    Generate an image from a detailed text prompt using Pollinations.ai (free, no API key required).
-    Use this tool whenever the user asks to create, draw, generate, or design an image.
+    Generate an image from a detailed text prompt.
+    Tries Hugging Face InferenceClient (FLUX.1-schnell) first if HF_API_KEY is set,
+    then falls back to Pollinations.ai with retry logic.
     Returns IMAGE_PATH:<local_file_path>.
     """
-    try:
-        encoded_prompt = urllib.parse.quote(prompt)
-        url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=1024&height=1024&nologo=true"
-        response = requests.get(url, timeout=60)
-        response.raise_for_status()
+    file_path = f"generated_images/img_{int(time.time())}.png"
+    hf_api_key = os.environ.get("HF_API_KEY")
 
-        file_path = f"generated_images/img_{int(time.time())}.png"
-        with open(file_path, "wb") as f:
-            f.write(response.content)
+    # 1. Primary: Hugging Face Inference API
+    if hf_api_key:
+        try:
+            client = InferenceClient(token=hf_api_key)
+            image = client.text_to_image(
+                prompt,
+                model="black-forest-labs/FLUX.1-schnell",
+            )
+            image.save(file_path)
+            return f"IMAGE_PATH:{file_path}"
+        except Exception as e:
+            print(f"[HF IMAGE GEN ERROR]: {e}")
 
-        return f"IMAGE_PATH:{file_path}"
-    except Exception as e:
-        print(f"[IMAGE GEN ERROR]: {e}")
-        return f"Error generating image: {str(e)}"
+    # 2. Fallback: Pollinations.ai with User-Agent and retries
+    encoded_prompt = urllib.parse.quote(prompt)
+    url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=1024&height=1024&nologo=true"
+    headers = {"User-Agent": "Mozilla/5.0"}
+
+    last_error = None
+    for attempt in range(3):
+        try:
+            response = requests.get(url, headers=headers, timeout=60)
+            if response.status_code == 503:
+                last_error = "503 Service Unavailable"
+                time.sleep(2 * (attempt + 1))
+                continue
+            response.raise_for_status()
+
+            with open(file_path, "wb") as f:
+                f.write(response.content)
+            return f"IMAGE_PATH:{file_path}"
+        except Exception as e:
+            last_error = str(e)
+            time.sleep(2)
+
+    return f"Error generating image: {last_error}"
 
 
 @tool
