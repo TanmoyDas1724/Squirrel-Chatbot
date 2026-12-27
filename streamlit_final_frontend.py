@@ -9,8 +9,6 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph_final_backend import (
     chatbot,
     ingest_pdf,
-    retrieve_all_thread_titles,
-    retrieve_all_threads,
     thread_document_metadata,
 )
 
@@ -102,13 +100,12 @@ if "pending_prompt" not in st.session_state:
 if "thread_id" not in st.session_state:
     st.session_state["thread_id"] = generate_thread_id()
 
+# Private per-session conversation list (prevents visitors from seeing each other's chats)
 if "chat_threads" not in st.session_state:
-    st.session_state["chat_threads"] = [str(t) for t in retrieve_all_threads()]
+    st.session_state["chat_threads"] = []
 
 if "thread_titles" not in st.session_state:
-    st.session_state["thread_titles"] = {
-        str(k): v for k, v in retrieve_all_thread_titles().items()
-    }
+    st.session_state["thread_titles"] = {}
 
 if "ingested_docs" not in st.session_state:
     st.session_state["ingested_docs"] = {}
@@ -287,13 +284,19 @@ if not st.session_state["message_history"]:
             st.caption("Enter any topic or question to look up on Wikipedia.")
             wiki_prompt = st.text_input(
                 "Wikipedia Prompt",
-                placeholder="Enter your Wikipedia topic or question...",
+                placeholder="e.g., History of Haldia",
                 key=f"starter_wiki_prompt_{st.session_state['uploader_key']}",
                 label_visibility="collapsed",
             )
             if st.button("Search Wikipedia", key="starter_wiki", use_container_width=True):
                 if wiki_prompt.strip():
-                    submit_prompt(f"Search Wikipedia for: {wiki_prompt.strip()}", thread_key)
+                    clean_topic = re.sub(
+                        r"^search\s+wikipedia\s+for:\s*",
+                        "",
+                        wiki_prompt.strip(),
+                        flags=re.IGNORECASE,
+                    )
+                    submit_prompt(f"Search Wikipedia for: {clean_topic}", thread_key)
                 else:
                     st.warning("Please enter your prompt first.")
 
@@ -371,9 +374,18 @@ if st.session_state["pending_prompt"]:
                 time.sleep(delay)
 
     with st.chat_message("assistant"):
-        ai_message = st.write_stream(
-            stream_with_delay(prompt_to_run, CONFIG, delay=0.015)
-        )
+        try:
+            ai_message = st.write_stream(
+                stream_with_delay(prompt_to_run, CONFIG, delay=0.015)
+            )
+        except Exception as e:
+            ai_message = ""
+            if "RateLimitError" in type(e).__name__ or "429" in str(e):
+                st.warning(
+                    "⏳ Groq rate limit reached. Please wait a minute and try again."
+                )
+            else:
+                st.error(f"Something went wrong: {e}")
 
         if status_holder["box"] is not None:
             status_holder["box"].update(
