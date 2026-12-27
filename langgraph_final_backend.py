@@ -56,7 +56,7 @@ os.makedirs("faiss_cache", exist_ok=True)
 # -------------------
 # 1. LLM + Embeddings
 # -------------------
-llm = ChatGroq(model="openai/gpt-oss-120b")
+llm = ChatGroq(model="openai/gpt-oss-20b")
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 embeddings = HuggingFaceEmbeddings(
