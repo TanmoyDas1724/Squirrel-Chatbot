@@ -9,6 +9,8 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph_final_backend import (
     chatbot,
     ingest_pdf,
+    retrieve_all_thread_titles,
+    retrieve_all_threads,
     thread_document_metadata,
 )
 
@@ -100,12 +102,13 @@ if "pending_prompt" not in st.session_state:
 if "thread_id" not in st.session_state:
     st.session_state["thread_id"] = generate_thread_id()
 
-# Private per-session conversation list (prevents visitors from seeing each other's chats)
 if "chat_threads" not in st.session_state:
-    st.session_state["chat_threads"] = []
+    st.session_state["chat_threads"] = [str(t) for t in retrieve_all_threads()]
 
 if "thread_titles" not in st.session_state:
-    st.session_state["thread_titles"] = {}
+    st.session_state["thread_titles"] = {
+        str(k): v for k, v in retrieve_all_thread_titles().items()
+    }
 
 if "ingested_docs" not in st.session_state:
     st.session_state["ingested_docs"] = {}
@@ -193,142 +196,148 @@ with st.sidebar:
 
 # ************************* Main UI *******************************
 
+welcome_placeholder = st.empty()
+
 # Welcome screen only renders when there are NO messages yet
 if not st.session_state["message_history"]:
-    st.title("🐿️ Squirrel AI Studio")
-    st.caption(
-        "Your all-in-one assistant for PDF RAG, YouTube summaries, Wikipedia lookups, live search, and image generation."
-    )
-    st.divider()
+    with welcome_placeholder.container():
+        st.title("🐿️ Squirrel AI Studio")
+        st.caption(
+            "Your all-in-one assistant for PDF RAG, YouTube summaries, Wikipedia lookups, live search, and image generation."
+        )
+        st.divider()
 
-    st.markdown("##### Choose a tool and enter your own prompt")
+        st.markdown("##### Choose a tool and enter your own prompt")
 
-    # Row 1: PDF RAG & YouTube Summarizer
-    top_left, top_right = st.columns(2)
-    with top_left:
-        with st.container(border=True):
-            st.markdown("📄 **Summarize PDF**")
-            st.caption("Upload a PDF and ask your own question.")
+        # Row 1: PDF RAG & YouTube Summarizer
+        top_left, top_right = st.columns(2)
+        with top_left:
+            with st.container(border=True):
+                st.markdown("📄 **Summarize PDF**")
+                st.caption("Upload a PDF and ask your own question.")
 
-            uploaded_pdf = st.file_uploader(
-                "Upload a PDF",
-                type=["pdf"],
-                key=f"pdf_uploader_{st.session_state['uploader_key']}",
-                label_visibility="collapsed",
-            )
-            if uploaded_pdf:
-                if uploaded_pdf.name not in thread_docs:
-                    with st.status("Indexing PDF…", expanded=True) as status_box:
-                        summary = ingest_pdf(
-                            uploaded_pdf.getvalue(),
-                            thread_id=thread_key,
-                            filename=uploaded_pdf.name,
-                        )
-                        thread_docs[uploaded_pdf.name] = summary
-                        status_box.update(
-                            label="✅ PDF indexed", state="complete", expanded=False
-                        )
-
-            if thread_docs:
-                latest_doc = list(thread_docs.values())[-1]
-                st.success(
-                    f"Ready: **{latest_doc.get('filename')}** "
-                    f"({latest_doc.get('chunks')} chunks • {latest_doc.get('documents')} pages)"
+                uploaded_pdf = st.file_uploader(
+                    "Upload a PDF",
+                    type=["pdf"],
+                    key=f"pdf_uploader_{st.session_state['uploader_key']}",
+                    label_visibility="collapsed",
                 )
-            else:
-                st.caption("No PDF indexed for this chat yet.")
+                if uploaded_pdf:
+                    if uploaded_pdf.name not in thread_docs:
+                        with st.status("Indexing PDF…", expanded=True) as status_box:
+                            summary = ingest_pdf(
+                                uploaded_pdf.getvalue(),
+                                thread_id=thread_key,
+                                filename=uploaded_pdf.name,
+                            )
+                            thread_docs[uploaded_pdf.name] = summary
+                            status_box.update(
+                                label="✅ PDF indexed", state="complete", expanded=False
+                            )
 
-            pdf_prompt = st.text_input(
-                "PDF Prompt",
-                placeholder="Type your question about the PDF...",
-                key=f"starter_pdf_prompt_{st.session_state['uploader_key']}",
-                label_visibility="collapsed",
-            )
-            if st.button("Send PDF Prompt", key="starter_pdf", use_container_width=True):
-                if not thread_docs:
-                    st.warning("Please upload a PDF first.")
-                elif pdf_prompt.strip():
-                    submit_prompt(pdf_prompt.strip(), thread_key)
-                else:
-                    st.warning("Please enter your prompt first.")
-
-    with top_right:
-        with st.container(border=True):
-            st.markdown("📺 **YouTube Summarizer**")
-            st.caption("Paste a YouTube link and write what you want to know.")
-            yt_url = st.text_input(
-                "YouTube URL",
-                placeholder="https://www.youtube.com/watch?v=...",
-                key=f"starter_yt_url_{st.session_state['uploader_key']}",
-                label_visibility="collapsed",
-            )
-            yt_prompt = st.text_input(
-                "YouTube Prompt",
-                placeholder="What should I do with this video? (e.g. summarize key points)",
-                key=f"starter_yt_prompt_{st.session_state['uploader_key']}",
-                label_visibility="collapsed",
-            )
-            if st.button("Send YouTube Prompt", key="starter_yt", use_container_width=True):
-                if yt_url.strip() and yt_prompt.strip():
-                    submit_prompt(f"{yt_prompt.strip()} {yt_url.strip()}", thread_key)
-                elif not yt_url.strip():
-                    st.warning("Please paste a YouTube link first.")
-                else:
-                    st.warning("Please enter your prompt first.")
-
-    # Row 2: Wikipedia & Image Generation
-    c1, c2 = st.columns(2)
-    with c1:
-        with st.container(border=True):
-            st.markdown("🌐 **Wikipedia Lookup**")
-            st.caption("Enter any topic or question to look up on Wikipedia.")
-            wiki_prompt = st.text_input(
-                "Wikipedia Prompt",
-                placeholder="e.g., History of Haldia",
-                key=f"starter_wiki_prompt_{st.session_state['uploader_key']}",
-                label_visibility="collapsed",
-            )
-            if st.button("Search Wikipedia", key="starter_wiki", use_container_width=True):
-                if wiki_prompt.strip():
-                    clean_topic = re.sub(
-                        r"^search\s+wikipedia\s+for:\s*",
-                        "",
-                        wiki_prompt.strip(),
-                        flags=re.IGNORECASE,
+                if thread_docs:
+                    latest_doc = list(thread_docs.values())[-1]
+                    st.success(
+                        f"Ready: **{latest_doc.get('filename')}** "
+                        f"({latest_doc.get('chunks')} chunks • {latest_doc.get('documents')} pages)"
                     )
-                    submit_prompt(f"Search Wikipedia for: {clean_topic}", thread_key)
                 else:
-                    st.warning("Please enter your prompt first.")
+                    st.caption("No PDF indexed for this chat yet.")
 
-    with c2:
-        with st.container(border=True):
-            st.markdown("🎨 **Generate Image**")
-            st.caption("Describe the image you want to create.")
-            img_prompt = st.text_input(
-                "Image Prompt",
-                placeholder="Describe the image you want to generate...",
-                key=f"starter_img_prompt_{st.session_state['uploader_key']}",
-                label_visibility="collapsed",
-            )
-            if st.button("Generate Image", key="starter_img", use_container_width=True):
-                if img_prompt.strip():
-                    submit_prompt(f"Generate an image: {img_prompt.strip()}", thread_key)
-                else:
-                    st.warning("Please enter your image prompt first.")
+                pdf_prompt = st.text_input(
+                    "PDF Prompt",
+                    placeholder="Type your question about the PDF...",
+                    key=f"starter_pdf_prompt_{st.session_state['uploader_key']}",
+                    label_visibility="collapsed",
+                )
+                if st.button("Send PDF Prompt", key="starter_pdf", use_container_width=True):
+                    if not thread_docs:
+                        st.warning("Please upload a PDF first.")
+                    elif pdf_prompt.strip():
+                        welcome_placeholder.empty()
+                        submit_prompt(pdf_prompt.strip(), thread_key)
+                    else:
+                        st.warning("Please enter your prompt first.")
+
+        with top_right:
+            with st.container(border=True):
+                st.markdown("📺 **YouTube Summarizer**")
+                st.caption("Paste a YouTube link and write what you want to know.")
+                yt_url = st.text_input(
+                    "YouTube URL",
+                    placeholder="https://www.youtube.com/watch?v=...",
+                    key=f"starter_yt_url_{st.session_state['uploader_key']}",
+                    label_visibility="collapsed",
+                )
+                yt_prompt = st.text_input(
+                    "YouTube Prompt",
+                    placeholder="What should I do with this video? (e.g. summarize key points)",
+                    key=f"starter_yt_prompt_{st.session_state['uploader_key']}",
+                    label_visibility="collapsed",
+                )
+                if st.button("Send YouTube Prompt", key="starter_yt", use_container_width=True):
+                    if yt_url.strip() and yt_prompt.strip():
+                        welcome_placeholder.empty()
+                        submit_prompt(f"{yt_prompt.strip()} {yt_url.strip()}", thread_key)
+                    elif not yt_url.strip():
+                        st.warning("Please paste a YouTube link first.")
+                    else:
+                        st.warning("Please enter your prompt first.")
+
+        # Row 2: Wikipedia & Image Generation
+        c1, c2 = st.columns(2)
+        with c1:
+            with st.container(border=True):
+                st.markdown("🌐 **Wikipedia Lookup**")
+                st.caption("Enter any topic or question to look up on Wikipedia.")
+                wiki_prompt = st.text_input(
+                    "Wikipedia Prompt",
+                    placeholder="Enter your Wikipedia topic or question...",
+                    key=f"starter_wiki_prompt_{st.session_state['uploader_key']}",
+                    label_visibility="collapsed",
+                )
+                if st.button("Search Wikipedia", key="starter_wiki", use_container_width=True):
+                    if wiki_prompt.strip():
+                        welcome_placeholder.empty()
+                        submit_prompt(f"Search Wikipedia for: {wiki_prompt.strip()}", thread_key)
+                    else:
+                        st.warning("Please enter your prompt first.")
+
+        with c2:
+            with st.container(border=True):
+                st.markdown("🎨 **Generate Image**")
+                st.caption("Describe the image you want to create.")
+                img_prompt = st.text_input(
+                    "Image Prompt",
+                    placeholder="Describe the image you want to generate...",
+                    key=f"starter_img_prompt_{st.session_state['uploader_key']}",
+                    label_visibility="collapsed",
+                )
+                if st.button("Generate Image", key="starter_img", use_container_width=True):
+                    if img_prompt.strip():
+                        welcome_placeholder.empty()
+                        submit_prompt(f"Generate an image: {img_prompt.strip()}", thread_key)
+                    else:
+                        st.warning("Please enter your image prompt first.")
+else:
+    welcome_placeholder.empty()
 
 # Render Chat History
-for message in st.session_state["message_history"]:
-    with st.chat_message(message["role"]):
-        if message.get("image_path") and os.path.exists(message["image_path"]):
-            render_image(message["image_path"])
-        if message.get("content"):
-            st.markdown(message["content"])
+chat_area = st.container()
+with chat_area:
+    for message in st.session_state["message_history"]:
+        with st.chat_message(message["role"]):
+            if message.get("image_path") and os.path.exists(message["image_path"]):
+                render_image(message["image_path"])
+            if message.get("content"):
+                st.markdown(message["content"])
 
 # Chat bar input (works on both the welcome screen and active conversations)
 chat_input = st.chat_input(
     "Ask about your PDF, paste a YouTube link, search Wikipedia, or generate an image..."
 )
 if chat_input:
+    welcome_placeholder.empty()
     submit_prompt(chat_input, thread_key)
 
 # If there is a pending prompt to answer, stream the assistant's reply now
@@ -374,18 +383,9 @@ if st.session_state["pending_prompt"]:
                 time.sleep(delay)
 
     with st.chat_message("assistant"):
-        try:
-            ai_message = st.write_stream(
-                stream_with_delay(prompt_to_run, CONFIG, delay=0.015)
-            )
-        except Exception as e:
-            ai_message = ""
-            if "RateLimitError" in type(e).__name__ or "429" in str(e):
-                st.warning(
-                    "⏳ Groq rate limit reached. Please wait a minute and try again."
-                )
-            else:
-                st.error(f"Something went wrong: {e}")
+        ai_message = st.write_stream(
+            stream_with_delay(prompt_to_run, CONFIG, delay=0.015)
+        )
 
         if status_holder["box"] is not None:
             status_holder["box"].update(
